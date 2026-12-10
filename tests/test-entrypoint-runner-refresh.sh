@@ -67,11 +67,11 @@ check() { # name description condition-exit
 }
 contains() { grep -q -- "$2" "$1"; }
 
-# Success: fresh token used by config load, job keeps original
+# Success: fresh token used by config load, job gets the fresh token as OSC_ACCESS_TOKEN
 run_case ok "$WORK/bin" 200 '{"token":"NEWTOK123","expiresIn":3600}'
 check ok "block completes" "$(contains "$WORK/out_ok" BLOCK_DONE; echo $?)"
 check ok "config load used FRESH token" "$([ "$(cat "$WORK/s_ok/npx_token")" = NEWTOK123 ]; echo $?)"
-check ok "job OSC_ACCESS_TOKEN unchanged" "$(contains "$WORK/out_ok" 'access=original'; echo $?)"
+check ok "job OSC_ACCESS_TOKEN is the fresh token" "$(contains "$WORK/out_ok" 'access=NEWTOK123'; echo $?)"
 check ok "OSC_REFRESH_TOKEN is original" "$(contains "$WORK/out_ok" 'refresh=original'; echo $?)"
 check ok "body is JSON with token" "$([ "$(cat "$WORK/s_ok/request_body")" = '{"token":"original"}' ]; echo $?)"
 check ok "body file mode 600" "$([ "$(cat "$WORK/s_ok/body_mode")" = 600 ]; echo $?)"
@@ -84,6 +84,7 @@ fail_case() { # name http body curlexit expected-substring
   run_case "$1" "$WORK/bin" "$2" "$3" "$4"
   local n="$1"
   check "$n" "block completes" "$(contains "$WORK/out_$n" BLOCK_DONE; echo $?)"
+  check "$n" "job OSC_ACCESS_TOKEN is still the original" "$(contains "$WORK/out_$n" 'access=original'; echo $?)"
   check "$n" "exit 0" "$([ "$(cat "$WORK/exit_$n")" = 0 ]; echo $?)"
   check "$n" "config load used ORIGINAL token" "$([ "$(cat "$WORK/s_$n/npx_token")" = original ]; echo $?)"
   check "$n" "[CONFIG] warning with $5" "$(contains "$WORK/err_$n" "\[CONFIG\] WARNING.*$5"; echo $?)"
@@ -104,5 +105,22 @@ run_case nonode "$WORK/bin127" 200 '{"token":"NEWTOK123","expiresIn":3600}'
 check nonode "block completes" "$(contains "$WORK/out_nonode" BLOCK_DONE; echo $?)"
 check nonode "config load used ORIGINAL token (not empty)" "$([ "$(cat "$WORK/s_nonode/npx_token")" = original ]; echo $?)"
 check nonode "[CONFIG] warning printed" "$(contains "$WORK/err_nonode" '\[CONFIG\] WARNING'; echo $?)"
+
+# GIT_CREDENTIAL path without CONFIG_SVC: resolve_git_credential runs in a command
+# substitution and must leave the parent shell's OSC_ACCESS_TOKEN untouched.
+export STUB_DIR="$WORK/s_gitcred" STUB_HTTP=200 STUB_BODY='{"token":"NEWTOK123","value":"gitval"}' STUB_CURL_EXIT=0
+mkdir -p "$STUB_DIR"
+cat > "$WORK/run_gitcred.sh" <<EOF
+set -e
+export PATH="$WORK/bin:/usr/bin:/bin"
+export OSC_ACCESS_TOKEN=original OSC_ENV=dev OSAAS_CLI_VERSION=4.35.0
+source "$ENTRYPOINT"
+x=\$(resolve_git_credential mycred)
+echo "GITCRED_DONE value=\$x access=\$OSC_ACCESS_TOKEN refresh=\${OSC_REFRESH_TOKEN:-unset}"
+EOF
+bash "$WORK/run_gitcred.sh" > "$WORK/out_gitcred" 2> "$WORK/err_gitcred"
+check gitcred "credential resolved" "$(contains "$WORK/out_gitcred" 'value=gitval'; echo $?)"
+check gitcred "parent OSC_ACCESS_TOKEN unchanged" "$(contains "$WORK/out_gitcred" 'access=original'; echo $?)"
+check gitcred "no OSC_REFRESH_TOKEN set" "$(contains "$WORK/out_gitcred" 'refresh=unset'; echo $?)"
 
 [ "$FAILS" -eq 0 ] && echo "ALL PASSED" || { echo "$FAILS FAILED"; exit 1; }
