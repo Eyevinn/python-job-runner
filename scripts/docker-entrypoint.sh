@@ -31,8 +31,9 @@ json_field() {
 
 # Exchange the runner token for a fresh 1h token (POST {"token": ...} to
 # runner-token/refresh). The result goes in FRESH_PAT, which is a plain shell variable and
-# so never reaches child processes. OSC_ACCESS_TOKEN is left as it is: the job keeps the
-# original token, and only the git credential lookup and the config load use the fresh one.
+# so never reaches child processes. This function does not export anything (it also runs
+# inside command substitutions, where an export is lost): load_config hands the job the
+# fresh token as OSC_ACCESS_TOKEN after the call, and the git credential lookup uses it too.
 # Every step is guarded so that set -e can never end the run here; on failure FRESH_PAT stays
 # empty and callers fall back to the original token.
 refresh_access_token() {
@@ -249,6 +250,10 @@ load_config() {
   # Keep the original runner token available to the job, so it can exchange it again later.
   export OSC_REFRESH_TOKEN="${OSC_REFRESH_TOKEN:-$OSC_ACCESS_TOKEN}"
   refresh_access_token
+  # The job gets the 1h token as OSC_ACCESS_TOKEN; OSC_REFRESH_TOKEN keeps the original.
+  if [ -n "${FRESH_PAT:-}" ]; then
+    export OSC_ACCESS_TOKEN="$FRESH_PAT"
+  fi
   local env_name output status=0 exports count
   env_name=$(osc_env)
   echo "[CONFIG] Loading environment variables from config service '$CONFIG_SVC'"
